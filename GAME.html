@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>美食小獵手 - 衝動抑制訓練</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+            background: linear-gradient(to bottom, #e0f2fe, #f0f9ff);
+            user-select: none;
+            touch-action: none; /* 防止移動端默認手勢 */
+        }
+        .game-object {
+            position: absolute;
+            cursor: pointer;
+            font-size: 3.5rem;
+            transition: transform 0.1s;
+            z-index: 10;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 80px;
+            height: 80px;
+        }
+        .game-object:active {
+            transform: scale(0.8);
+        }
+        .score-pop {
+            position: absolute;
+            font-weight: bold;
+            font-size: 2rem;
+            pointer-events: none;
+            animation: floatUp 0.8s ease-out forwards;
+            z-index: 50;
+            text-shadow: 2px 2px 0px white;
+        }
+        @keyframes floatUp {
+            0% { opacity: 1; transform: translateY(0); }
+            100% { opacity: 0; transform: translateY(-80px); }
+        }
+        #ui-layer {
+            position: relative;
+            z-index: 100;
+            pointer-events: none;
+        }
+        .btn {
+            pointer-events: auto;
+        }
+        /* 震動效果 */
+        @keyframes shake {
+            0% { transform: translate(1px, 1px) rotate(0deg); }
+            10% { transform: translate(-1px, -2px) rotate(-1deg); }
+            20% { transform: translate(-3px, 0px) rotate(1deg); }
+            30% { transform: translate(3px, 2px) rotate(0deg); }
+            40% { transform: translate(1px, -1px) rotate(1deg); }
+            50% { transform: translate(-1px, 2px) rotate(-1deg); }
+            60% { transform: translate(-3px, 1px) rotate(0deg); }
+            70% { transform: translate(3px, 1px) rotate(-1deg); }
+            80% { transform: translate(-1px, -1px) rotate(1deg); }
+            90% { transform: translate(1px, 2px) rotate(0deg); }
+            100% { transform: translate(1px, -2px) rotate(-1deg); }
+        }
+        .shake {
+            animation: shake 0.3s;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- UI 層 -->
+    <div id="ui-layer" class="p-4 flex justify-between items-start w-full fixed top-0 left-0">
+        <div class="bg-white/90 backdrop-blur p-4 rounded-2xl shadow-xl border-2 border-blue-400">
+            <div class="text-2xl font-black text-blue-600">分數: <span id="score">0</span> / 100</div>
+            <div class="w-48 h-5 bg-gray-200 rounded-full mt-2 overflow-hidden border border-gray-300">
+                <div id="progress-bar" class="h-full bg-green-400 transition-all duration-300" style="width: 0%"></div>
+            </div>
+        </div>
+        <div class="bg-white/90 p-3 rounded-xl border-2 border-orange-300 text-sm font-bold text-orange-600 shadow-lg">
+            規則：<br>
+            點擊食物 🍎 (加10分)<br>
+            避開垃圾 🗑️ (減10分)
+        </div>
+    </div>
+
+    <!-- 遊戲區域 -->
+    <div id="game-container" class="fixed inset-0 overflow-hidden"></div>
+
+    <!-- 結束畫面 -->
+    <div id="game-over" class="fixed inset-0 bg-black/70 backdrop-blur-sm hidden flex items-center justify-center z-[200]">
+        <div class="bg-white p-10 rounded-3xl text-center shadow-2xl border-4 border-yellow-400 max-w-sm mx-4">
+            <div class="text-6xl mb-4">🏆</div>
+            <h1 class="text-4xl font-black text-yellow-500 mb-4">太棒了！</h1>
+            <p class="text-xl text-gray-700 mb-8 font-medium">你成功克制了衝動，收集了足夠的食物！</p>
+            <button onclick="resetGame()" class="btn bg-green-500 hover:bg-green-600 text-white font-bold py-4 px-10 rounded-full text-2xl shadow-lg transition-transform active:scale-95">
+                再玩一次
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const container = document.getElementById('game-container');
+        const scoreEl = document.getElementById('score');
+        const progressBar = document.getElementById('progress-bar');
+        const gameOverScreen = document.getElementById('game-over');
+
+        let score = 0;
+        let gameActive = true;
+        const TARGET_SCORE = 100;
+
+        const FOODS = ['🍎', '🍌', '🍇', '🍓', '🍑', '🍒', '🍊', '🍍', '🍉', '🥦', '🌽'];
+        const TRASH = ['🗑️', '💩', '🦴', '🧦', '🥫', '👞', '💣', '🔌'];
+
+        // Web Audio API 音效
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playSound(frequency, type, duration, volume = 0.1) {
+            try {
+                const oscillator = audioCtx.createOscillator();
+                const gainNode = audioCtx.createGain();
+                oscillator.type = type;
+                oscillator.frequency.setValueAtTime(frequency, audioCtx.currentTime);
+                gainNode.gain.setValueAtTime(volume, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+                oscillator.connect(gainNode);
+                gainNode.connect(audioCtx.destination);
+                oscillator.start();
+                oscillator.stop(audioCtx.currentTime + duration);
+            } catch (e) { console.log("Audio play failed"); }
+        }
+
+        function playCorrectSound() {
+            playSound(523.25, 'sine', 0.2); // C5
+            setTimeout(() => playSound(659.25, 'sine', 0.2), 100); // E5
+        }
+
+        function playWrongSound() {
+            playSound(110.00, 'sawtooth', 0.4, 0.2); // A2
+        }
+
+        class GameObject {
+            constructor() {
+                this.element = document.createElement('div');
+                this.isFood = Math.random() > 0.4; // 60% 食物比例
+                this.element.innerText = this.isFood 
+                    ? FOODS[Math.floor(Math.random() * FOODS.length)] 
+                    : TRASH[Math.floor(Math.random() * TRASH.length)];
+                
+                this.element.className = 'game-object';
+                
+                // 隨機初始位置 (從下方生成)
+                this.x = Math.random() * (window.innerWidth - 80);
+                this.y = window.innerHeight + 100;
+                
+                // 隨機速度：1.5 到 5 之間
+                this.speedY = -(Math.random() * 3.5 + 1.5);
+                this.speedX = (Math.random() - 0.5) * 2.5;
+                
+                this.element.style.left = `${this.x}px`;
+                this.element.style.top = `${this.y}px`;
+                
+                // 綁定點擊事件 (支援點擊與觸控)
+                const handleEvent = (e) => {
+                    e.preventDefault();
+                    this.handleTap(e.touches ? e.touches[0] : e);
+                };
+                
+                this.element.addEventListener('mousedown', handleEvent);
+                this.element.addEventListener('touchstart', handleEvent);
+                
+                container.appendChild(this.element);
+            }
+
+            handleTap(e) {
+                if (!gameActive) return;
+
+                const popX = e.clientX;
+                const popY = e.clientY;
+
+                if (this.isFood) {
+                    score += 10;
+                    playCorrectSound();
+                    showPop("+10", popX, popY, 'text-green-500');
+                } else {
+                    score = Math.max(0, score - 10);
+                    playWrongSound();
+                    showPop("-10", popX, popY, 'text-red-500');
+                    
+                    // 畫面震動與閃紅
+                    document.body.classList.add('shake', 'bg-red-200');
+                    setTimeout(() => {
+                        document.body.classList.remove('shake', 'bg-red-200');
+                    }, 300);
+                }
+
+                this.remove();
+                updateUI();
+            }
+
+            update() {
+                this.x += this.speedX;
+                this.y += this.speedY;
+                
+                this.element.style.left = `${this.x}px`;
+                this.element.style.top = `${this.y}px`;
+
+                // 邊界檢查 (離開畫面頂部或左右側)
+                if (this.x < -100 || this.x > window.innerWidth + 100 || this.y < -150) {
+                    this.remove();
+                    return false;
+                }
+                return true;
+            }
+
+            remove() {
+                if (this.element.parentNode) {
+                    this.element.parentNode.removeChild(this.element);
+                }
+            }
+        }
+
+        let objects = [];
+
+        function showPop(text, x, y, colorClass) {
+            const pop = document.createElement('div');
+            pop.innerText = text;
+            pop.className = `score-pop ${colorClass}`;
+            pop.style.left = `${x}px`;
+            pop.style.top = `${y}px`;
+            document.body.appendChild(pop);
+            setTimeout(() => pop.remove(), 800);
+        }
+
+        function updateUI() {
+            scoreEl.innerText = score;
+            const progress = (score / TARGET_SCORE) * 100;
+            progressBar.style.width = `${progress}%`;
+
+            if (score >= TARGET_SCORE) {
+                endGame();
+            }
+        }
+
+        function endGame() {
+            gameActive = false;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        function resetGame() {
+            score = 0;
+            gameActive = true;
+            objects.forEach(obj => obj.remove());
+            objects = [];
+            updateUI();
+            gameOverScreen.classList.add('hidden');
+        }
+
+        function spawnLoop() {
+            if (!gameActive) return;
+            
+            // 限制畫面物件數量
+            if (objects.length < 10) {
+                objects.push(new GameObject());
+            }
+            
+            // 隨機生成間隔：500ms 到 1200ms
+            setTimeout(spawnLoop, Math.random() * 700 + 500);
+        }
+
+        function gameLoop() {
+            if (gameActive) {
+                objects = objects.filter(obj => obj.update());
+            }
+            requestAnimationFrame(gameLoop);
+        }
+
+        // 初始化
+        window.onload = () => {
+            spawnLoop();
+            gameLoop();
+        };
+
+        // 確保音頻在點擊後能正確啟動 (瀏覽器安全限制)
+        document.addEventListener('click', () => {
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }, { once: true });
+    </script>
+</body>
+</html>
